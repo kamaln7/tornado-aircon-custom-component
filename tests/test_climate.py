@@ -1,6 +1,8 @@
 """Tests for the Tornado AC climate component."""
 
 import contextlib
+from copy import deepcopy
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -27,6 +29,7 @@ MIN_TEMP = 16
 MAX_TEMP = 32
 CURRENT_TEMP = 27.0
 TARGET_TEMP = 25.0
+NEW_TARGET_TEMP = 24.0
 
 MOCK_DEVICE = {
     "endpointId": "test_device_id",
@@ -43,12 +46,20 @@ MOCK_DEVICE = {
 }
 
 
+def assert_set_device_params(mock_api: MagicMock, params: dict[str, int]) -> None:
+    """Assert a command was sent to the test device."""
+    mock_api.set_device_params.assert_awaited_once()
+    device, actual_params = mock_api.set_device_params.await_args.args
+    assert device["endpointId"] == MOCK_DEVICE["endpointId"]
+    assert actual_params == params
+
+
 @pytest.fixture
 def mock_api() -> MagicMock:
     """Create a mock AuxCloud API."""
     api = MagicMock()
-    api.get_devices = AsyncMock(return_value=[MOCK_DEVICE])
-    api.set_device_params = AsyncMock()
+    api.get_devices = AsyncMock(return_value=[deepcopy(MOCK_DEVICE)])
+    api.set_device_params = AsyncMock(side_effect=lambda _device, params: params)
     return api
 
 
@@ -58,7 +69,6 @@ async def coordinator(
 ) -> AuxCloudDataUpdateCoordinator:
     """Create a mocked coordinator."""
     coordinator = AuxCloudDataUpdateCoordinator(hass, mock_api)
-    coordinator.data = {MOCK_DEVICE["endpointId"]: MOCK_DEVICE}
     await coordinator.async_refresh()  # Ensure initial data is set
     return coordinator
 
@@ -68,7 +78,9 @@ async def entity(
     hass: HomeAssistant, coordinator: AuxCloudDataUpdateCoordinator
 ) -> TornadoClimateEntity:
     """Create a mocked climate entity."""
-    entity = TornadoClimateEntity(hass, coordinator, MOCK_DEVICE)
+    entity = TornadoClimateEntity(
+        hass, coordinator, coordinator.data[MOCK_DEVICE["endpointId"]]
+    )
     entity.entity_id = "climate.test_ac"
     entity.hass = hass
     # Ensure the entity registers with the coordinator
@@ -76,7 +88,9 @@ async def entity(
     return entity
 
 
-async def test_climate_entity_initialization(entity: TornadoClimateEntity) -> None:
+async def test_climate_entity_initialization(
+    entity: TornadoClimateEntity, coordinator: AuxCloudDataUpdateCoordinator
+) -> None:
     """Test climate entity initialization."""
     assert entity.unique_id == "test_device_id_climate"
     assert entity.name == "Tornado AC Test AC"
@@ -93,6 +107,8 @@ async def test_climate_entity_initialization(entity: TornadoClimateEntity) -> No
     assert entity.max_temp == MAX_TEMP
     assert entity.swing_modes == [SWING_OFF, SWING_ON]
     assert entity.swing_horizontal_modes == [SWING_OFF, SWING_ON]
+    assert entity.should_poll is False
+    assert coordinator.update_interval == timedelta(seconds=15)
 
 
 async def test_climate_update(entity: TornadoClimateEntity) -> None:
@@ -113,22 +129,23 @@ async def test_set_temperature(
     entity: TornadoClimateEntity, mock_api: MagicMock
 ) -> None:
     """Test setting temperature."""
-    await entity.async_set_temperature(**{ATTR_TEMPERATURE: 24.0})
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"temp": 240})
+    await entity.async_set_temperature(**{ATTR_TEMPERATURE: NEW_TARGET_TEMP})
+    assert_set_device_params(mock_api, {"temp": 240})
+    assert entity.target_temperature == NEW_TARGET_TEMP
 
 
 async def test_set_hvac_mode(entity: TornadoClimateEntity, mock_api: MagicMock) -> None:
     """Test setting HVAC mode."""
     await entity.async_set_hvac_mode(HVACMode.HEAT)
-    mock_api.set_device_params.assert_called_once_with(
-        MOCK_DEVICE, {"pwr": 1, "ac_mode": 1}
-    )
+    assert_set_device_params(mock_api, {"pwr": 1, "ac_mode": 1})
+    assert entity.hvac_mode == HVACMode.HEAT
 
 
 async def test_turn_off(entity: TornadoClimateEntity, mock_api: MagicMock) -> None:
     """Test turning device off."""
     await entity.async_turn_off()
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"pwr": 0})
+    assert_set_device_params(mock_api, {"pwr": 0})
+    assert entity.hvac_mode == HVACMode.OFF
 
 
 async def test_coordinator_update_error(
@@ -176,7 +193,7 @@ async def cleanup_timers(hass: HomeAssistant) -> None:
 async def test_set_fan_mode(entity: TornadoClimateEntity, mock_api: MagicMock) -> None:
     """Test setting fan mode."""
     await entity.async_set_fan_mode("high")
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_mark": 3})
+    assert_set_device_params(mock_api, {"ac_mark": 3})
 
 
 async def test_set_turbo_fan_mode(
@@ -185,7 +202,7 @@ async def test_set_turbo_fan_mode(
 ) -> None:
     """Test setting turbo fan mode."""
     await entity.async_set_fan_mode("turbo")
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_mark": 4})
+    assert_set_device_params(mock_api, {"ac_mark": 4})
 
 
 async def test_set_silent_fan_mode(
@@ -194,7 +211,7 @@ async def test_set_silent_fan_mode(
 ) -> None:
     """Test setting silent fan mode."""
     await entity.async_set_fan_mode("silent")
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_mark": 5})
+    assert_set_device_params(mock_api, {"ac_mark": 5})
 
 
 async def test_set_swing_mode(
@@ -202,28 +219,32 @@ async def test_set_swing_mode(
 ) -> None:
     """Test setting vertical and horizontal swing modes."""
     await entity.async_set_swing_mode(SWING_ON)
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_vdir": 1})
+    assert_set_device_params(mock_api, {"ac_vdir": 1})
+    assert entity.swing_mode == SWING_ON
 
     mock_api.set_device_params.reset_mock()
 
     await entity.async_set_swing_horizontal_mode(SWING_ON)
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_hdir": 1})
+    assert_set_device_params(mock_api, {"ac_hdir": 1})
+    assert entity.swing_horizontal_mode == SWING_ON
 
     mock_api.set_device_params.reset_mock()
 
     await entity.async_set_swing_mode(SWING_OFF)
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_vdir": 0})
+    assert_set_device_params(mock_api, {"ac_vdir": 0})
+    assert entity.swing_mode == SWING_OFF
 
     mock_api.set_device_params.reset_mock()
 
     await entity.async_set_swing_horizontal_mode(SWING_OFF)
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"ac_hdir": 0})
+    assert_set_device_params(mock_api, {"ac_hdir": 0})
+    assert entity.swing_horizontal_mode == SWING_OFF
 
 
 async def test_turn_on(entity: TornadoClimateEntity, mock_api: MagicMock) -> None:
     """Test turning device on."""
     await entity.async_turn_on()
-    mock_api.set_device_params.assert_called_once_with(MOCK_DEVICE, {"pwr": 1})
+    assert_set_device_params(mock_api, {"pwr": 1})
 
 
 async def test_device_properties(entity: TornadoClimateEntity) -> None:
@@ -299,13 +320,15 @@ async def test_api_error_handling(
     mock_api.set_device_params.side_effect = Exception("API Error")
 
     # Test temperature setting with error
-    await entity.async_set_temperature(**{ATTR_TEMPERATURE: 24.0})
+    await entity.async_set_temperature(**{ATTR_TEMPERATURE: NEW_TARGET_TEMP})
     mock_api.set_device_params.assert_called_once()
+    assert entity.target_temperature == TARGET_TEMP
 
     # Test turn off with error
     mock_api.set_device_params.reset_mock()
     await entity.async_turn_off()
     mock_api.set_device_params.assert_called_once()
+    assert entity.hvac_mode == HVACMode.COOL
 
 
 async def test_hvac_action_mapping(

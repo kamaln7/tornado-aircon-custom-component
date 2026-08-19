@@ -129,7 +129,7 @@ class AuxCloudDataUpdateCoordinator(DataUpdateCoordinator):
             hass,
             _LOGGER,
             name="AuxCloud",
-            update_interval=timedelta(minutes=1),
+            update_interval=timedelta(seconds=15),
         )
 
     async def _async_update_data(self) -> dict:
@@ -151,6 +151,8 @@ class AuxCloudDataUpdateCoordinator(DataUpdateCoordinator):
 
 class TornadoClimateEntity(ClimateEntity):
     """Representation of a Tornado AC Climate device."""
+
+    _attr_should_poll = False
 
     def __init__(
         self,
@@ -308,12 +310,16 @@ class TornadoClimateEntity(ClimateEntity):
     async def _set_device_params(self, params: dict) -> None:
         """Set device parameters and handle any errors."""
         try:
-            await self._client.set_device_params(self._device, params)
+            updated_params = await self._client.set_device_params(self._device, params)
         except Exception:
             _LOGGER.exception(
                 "Error setting parameters for %s",
                 self._device.get("endpointId", "Unknown"),
             )
+            return
+
+        self._device.setdefault("params", {}).update(updated_params)
+        self._handle_coordinator_update()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
@@ -376,22 +382,12 @@ class TornadoClimateEntity(ClimateEntity):
     async def async_turn_on(self) -> None:
         """Turn the device on."""
         _LOGGER.info("Turning on %s", self._device.get("endpointId", "Unknown"))
-        try:
-            await self._client.set_device_params(self._device, {"pwr": 1})
-        except Exception:
-            _LOGGER.exception(
-                "Error turning on %s", self._device.get("endpointId", "Unknown")
-            )
+        await self._set_device_params({"pwr": 1})
 
     async def async_turn_off(self) -> None:
         """Turn the device off."""
         _LOGGER.info("Turning off %s", self._device.get("endpointId", "Unknown"))
-        try:
-            await self._client.set_device_params(self._device, {"pwr": 0})
-        except Exception:
-            _LOGGER.exception(
-                "Error turning off %s", self._device.get("endpointId", "Unknown")
-            )
+        await self._set_device_params({"pwr": 0})
 
 
 async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
