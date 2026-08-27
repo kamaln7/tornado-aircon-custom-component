@@ -83,17 +83,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Tornado climate platform."""
-    # Get the client from the domain data
+    # Get the client and shared coordinator from the domain data
     entry_data = hass.data[DOMAIN][config_entry.entry_id]
     client = entry_data["client"]
-
-    # Ensure client is logged in before creating coordinator
-    if not hasattr(client, "loginsession") or not client.loginsession:
-        _LOGGER.info("Initial login for AuxCloud client")
-        await client.login()
-
-    coordinator = AuxCloudDataUpdateCoordinator(hass, client)
-    await coordinator.async_refresh()
+    coordinator = entry_data["coordinator"]
 
     try:
         devices = await client.get_devices()

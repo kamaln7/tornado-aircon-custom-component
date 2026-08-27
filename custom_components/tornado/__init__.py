@@ -11,13 +11,14 @@ from homeassistant.const import Platform
 
 # Updated import name
 from .aux_cloud import AuxCloudAPI
+from .climate import AuxCloudDataUpdateCoordinator
 from .const import CONF_EMAIL, CONF_PASSWORD, CONF_REGION, DOMAIN
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-PLATFORMS: list[Platform] = [Platform.CLIMATE]
+PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SWITCH]
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -47,6 +48,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     hass.data[DOMAIN][entry.entry_id]["client"] = client
+
+    # Shared by both platforms so climate and switch entities poll the AUX cloud
+    # API once per interval instead of twice; that API already needs retries for
+    # "server busy" errors, and doubling its load makes that worse.
+    coordinator = AuxCloudDataUpdateCoordinator(hass, client)
+    await coordinator.async_refresh()
+    hass.data[DOMAIN][entry.entry_id]["coordinator"] = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

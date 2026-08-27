@@ -1,6 +1,5 @@
 """Tests for the Tornado AC climate component."""
 
-import contextlib
 from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
@@ -159,35 +158,6 @@ async def test_coordinator_update_error(
     with pytest.raises(Exception, match="API Error"):
         # ruff: noqa: SLF001
         await coordinator._async_update_data()
-
-
-@pytest.fixture(autouse=True)
-async def setup_comp(hass: HomeAssistant) -> None:
-    """Set up things to be run when tests are started."""
-    await hass.async_block_till_done()
-
-
-@pytest.fixture(autouse=True)
-async def cleanup_timers(hass: HomeAssistant) -> None:
-    """Clean up timers after test."""
-    yield
-    import asyncio
-
-    # Cancel all pending tasks
-    current_task = asyncio.current_task()
-    for task in asyncio.all_tasks():
-        if task is not current_task and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-
-    # Cancel all pending timers
-    # ruff: noqa: SLF001
-    for handle in hass.loop._scheduled:
-        handle.cancel()
-
-    # Allow the loop to process the cancellations
-    await asyncio.sleep(0)
 
 
 async def test_set_fan_mode(entity: TornadoClimateEntity, mock_api: MagicMock) -> None:
